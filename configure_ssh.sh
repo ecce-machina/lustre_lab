@@ -2,29 +2,15 @@
 set -euo pipefail
 
 INVENTORY=${1:?Usage: configure_ssh.sh inventory.json}
-SSH_USER=${SSH_USER:?Set SSH_USER}
-SSH_KEY=${SSH_KEY:?Set SSH_KEY}
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$SCRIPT_DIR/lib/ssh.sh"
 
-[[ -r "$INVENTORY" && -r "$SSH_KEY" ]] || {
-    echo "Inventory or SSH key is not readable" >&2
+[[ -r "$INVENTORY" ]] || {
+    echo "Inventory is not readable: $INVENTORY" >&2
     exit 1
 }
 
 command -v jq >/dev/null
-
-SSH_OPTS=(
-    -i "$SSH_KEY"
-    -o IdentitiesOnly=yes
-    -o BatchMode=yes
-    -o StrictHostKeyChecking=accept-new
-    -o ConnectTimeout=5
-)
-
-remote() {
-    local ip=$1
-    shift
-    ssh "${SSH_OPTS[@]}" "${SSH_USER}@${ip}" "$@"
-}
 
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "$WORKDIR"' EXIT

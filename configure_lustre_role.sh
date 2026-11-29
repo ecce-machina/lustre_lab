@@ -22,42 +22,109 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-## sets up observability
 
-install_node_exporter() {
-  NODE_EXPORTER_VERSION="1.8.2"
 
-  if systemctl is-active --quiet node_exporter; then
-    echo "node_exporter already running"
-    return 0
-  fi
+validate_existing_target() {
+    local info=$1
+    local expected_type=$2
+    local expected_index=$3
+    local expected_target
+    local actual_target actual_fs actual_index
 
-  useradd --no-create-home --shell /sbin/nologin node_exporter || true
+    printf -v expected_target '%s-%s%04x' \
+        "$FSNAME" "$expected_type" "$expected_index"
 
-  cd /tmp
-  curl -LO "https://github.com/prometheus/node_exporter/releases/download/v${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION}.linux-amd64.tar.gz"
-  tar xzf "node_exporter-${NODE_EXPORTER_VERSION}.linux-amd64.tar.gz"
+    actual_target=$(awk '$1 == "Target:" {print $2}' <<< "$info")
+    actual_fs=$(awk '$1 == "Lustre" && $2 == "FS:" {print $3}' <<< "$info")
+    actual_index=$(awk '$1 == "Index:" {print $2}' <<< "$info")
 
-  install -m 0755 "node_exporter-${NODE_EXPORTER_VERSION}.linux-amd64/node_exporter" /usr/local/bin/node_exporter
+    if [[ "$actual_target" != "$expected_target" ||
+          "$actual_fs" != "$FSNAME" ||
+          "$actual_index" != "$expected_index" ]]; then
+        echo "ERROR: Unexpected Lustre target identity" >&2
+        echo "Expected: $expected_target (index $expected_index)" >&2
+        echo "$info" >&2
+        return 1
+    fi
 
-  cat >/etc/systemd/system/node_exporter.service <<EOF
-[Unit]
-Description=Prometheus Node Exporter
-After=network-online.target
-Wants=network-online.target
+    if [[ "$expected_type" == MDT ]]; then
+        if ! grep -Eq '\(MDT[[:space:]]+MGS[[:space:]]*\)' <<< "$info"; then
+            echo "ERROR: Expected combined MDT/MGS target" >&2
+            return 1
+        fi
+    fi
 
-[Service]
-User=node_exporter
-Group=node_exporter
-Type=simple
-ExecStart=/usr/local/bin/node_exporter --web.listen-address=0.0.0.0:9100
+    echo "Validated existing target $actual_target"
+}
 
-[Install]
-WantedBy=multi-user.target
-EOF
+validate_blank_device() {
+    local dev=$1
+    local signatures
 
-  systemctl daemon-reload
-  systemctl enable --now node_exporter
+    if [[ ! -b "$dev" ]]; then
+        echo "ERROR: $dev is not a block device" >&2
+        return 1
+    fi
+
+    if ! signatures=$(wipefs --no-act --noheadings "$dev"); then
+        echo "ERROR: Cannot inspect $dev" >&2
+        return 1
+    fi
+
+    if [[ -n "$signatures" ]]; then
+        echo "ERROR: Existing signatures found on $dev" >&2
+        echo "$signatures" >&2
+        return 1
+    fi
+}
+
+ensure_mounted() {
+    local source=$1
+    local target=$2
+    local expected actual fstype attempt
+
+    expected=$source
+
+    if [[ -b "$source" ]]; then
+        expected=$(readlink -f "$source")
+    fi
+
+    mkdir -p "$target"
+
+    for ((attempt=1; attempt<=12; attempt++)); do
+        if mountpoint -q "$target"; then
+            actual=$(findmnt -rn -M "$target" -o SOURCE)
+            fstype=$(findmnt -rn -M "$target" -o FSTYPE)
+
+            if [[ -b "$actual" ]]; then
+                actual=$(readlink -f "$actual")
+            fi
+
+            if [[ "$actual" != "$expected" ||
+                  "$fstype" != lustre ]]; then
+                echo "ERROR: Unexpected mount on $target" >&2
+                echo "Expected: $expected (lustre)" >&2
+                echo "Actual:   $actual ($fstype)" >&2
+                return 1
+            fi
+
+            echo "$target correctly mounted from $actual"
+            return 0
+        fi
+
+        if mount -t lustre "$source" "$target"; then
+            echo "Mounted $source on $target"
+            return 0
+        fi
+
+        echo "Mount failed on $target ($attempt/12)"
+        if (( attempt < 12 )); then
+            sleep 10
+        fi
+    done
+
+    echo "ERROR: Failed to mount $source on $target" >&2
+    return 1
 }
 
 modprobe lnet
@@ -67,9 +134,11 @@ case "$ROLE" in
   mds)
     [[ -n "$MDT_DEV" ]] || { echo "Missing --mdt-dev"; exit 1; }
 
-    if tunefs.lustre --dryrun "$MDT_DEV" >/dev/null 2>&1; then
+    if info=$(tunefs.lustre --dryrun "$MDT_DEV" 2>&1); then
+      validate_existing_target "$info" MDT 0
       echo "Existing Lustre target found on $MDT_DEV; preserving it"
     else
+      validate_blank_device "$MDT_DEV"
       echo "No existing Lustre target found on $MDT_DEV; formatting it"
       mkfs.lustre \
         --fsname="$FSNAME" \
@@ -78,9 +147,7 @@ case "$ROLE" in
         --index=0 \
         "$MDT_DEV"
     fi
-        mkdir -p /mnt/mdt0
-        mount -t lustre "$MDT_DEV" /mnt/mdt0
-        install_node_exporter
+    ensure_mounted "$MDT_DEV" /mnt/mdt0
         ;;
 
   oss)
@@ -91,9 +158,11 @@ case "$ROLE" in
     for dev in "${OST_DEVS[@]}"; do
       index=$((INDEX_BASE + i))
 
-      if tunefs.lustre --dryrun "$dev" >/dev/null 2>&1; then
+      if info=$(tunefs.lustre --dryrun "$dev" 2>&1); then
+        validate_existing_target "$info" OST "$index"
         echo "Existing Lustre target found on $dev; preserving it"
       else
+        validate_blank_device "$dev"
         echo "No existing Lustre target found on $dev; formatting OST index $index"
         mkfs.lustre \
               --fsname="$FSNAME" \
@@ -102,35 +171,15 @@ case "$ROLE" in
               --index="$index" \
               "$dev"
       fi
-      mkdir -p "/mnt/ost${index}"
-      for attempt in {1..12}; do
-          if  mountpoint -q "/mnt/ost${index}"; then
-              break
-          fi
-
-          if mount -t lustre "$dev" "/mnt/ost${index}"; then
-              echo "Mounted OST${index} on $dev"
-              break
-          fi
-
-          echo "OST${index} mount failed, retrying in 10s..."
-          sleep 10
-      done
-      if ! mountpoint -q "/mnt/ost${index}"; then
-        echo "ERROR: failed to mount OST${index} after 12 attempts" >&2
-        exit 1
-      fi
+      ensure_mounted "$dev" "/mnt/ost${index}"
       i=$((i + 1))
     done
-    install_node_exporter
     ;;
 
   client)
     [[ -n "$MGS_NID" ]] || { echo "Missing --mgs-nid"; exit 1; }
 
-    mkdir -p "$MOUNTPOINT"
-    mount -t lustre "${MGS_NID}:/${FSNAME}" "$MOUNTPOINT"
-    install_node_exporter
+    ensure_mounted "${MGS_NID}:/${FSNAME}" "$MOUNTPOINT"
     ;;
 
   *)

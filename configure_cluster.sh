@@ -87,4 +87,109 @@ echo "=== Configuring cluster SSH ==="
 SSH_USER="$SSH_USER" SSH_KEY="$SSH_KEY" \
     bash "$SCRIPT_DIR/configure_ssh.sh" "$INVENTORY"
 
+
+FSNAME=$(jq -er '.fsname' "$INVENTORY")
+MGS_NID=$(jq -er '.nodes[] | select(.role == "mds") |
+    .private_ip + "@tcp"' "$INVENTORY")
+
+echo "=== Initializing MDS ==="
+
+jq -er '.nodes[] | select(.role == "mds") |
+    [.name, .ssh_ip, .device] | @tsv' \
+    "$INVENTORY" > "$WORKDIR/mds"
+
+while read -r name ssh_ip device; do
+    echo "Initializing $name"
+    remote "$ssh_ip" \
+        "sudo -n bash $REMOTE_DIR/configure_lustre_role.sh \
+        --role mds \
+        --fsname $FSNAME \
+        --mdt-dev $device" </dev/null
+done < "$WORKDIR/mds"
+
+echo "=== Initializing OSS nodes ==="
+
+jq -er '.nodes | map(select(.role == "oss")) |
+    sort_by(.index)[] |
+    [.name, .ssh_ip, .device, .index] | @tsv' \
+    "$INVENTORY" > "$WORKDIR/oss"
+
+while read -r name ssh_ip device index; do
+    echo "Initializing $name (OST index $index)"
+    remote "$ssh_ip" \
+        "sudo -n bash $REMOTE_DIR/configure_lustre_role.sh \
+        --role oss \
+        --fsname $FSNAME \
+        --mgs-nid $MGS_NID \
+        --ost-dev $device \
+        --index-base $index" </dev/null
+done < "$WORKDIR/oss"
+
+echo "=== Initializing clients ==="
+
+jq -er '.nodes[] | select(.role == "client") |
+    [.name, .ssh_ip] | @tsv' \
+    "$INVENTORY" > "$WORKDIR/clients"
+
+while read -r name ssh_ip; do
+    echo "Initializing $name"
+    remote "$ssh_ip" \
+        "sudo -n bash $REMOTE_DIR/configure_lustre_role.sh \
+        --role client \
+        --fsname $FSNAME \
+        --mgs-nid $MGS_NID \
+        --mountpoint /mnt/lustre" </dev/null
+done < "$WORKDIR/clients"
+
+
+echo "=== Generating test harness ==="
+
+MDS_HOST=$(jq -er '.nodes[] | select(.role == "mds") |
+    .name' "$INVENTORY")
+
+MDS_DEV=$(jq -er '.nodes[] | select(.role == "mds") |
+    .device' "$INVENTORY")
+
+OST_HOSTS=$(jq -er '.nodes | map(select(.role == "oss")) |
+    sort_by(.index) | map(.name) | join(" ")' "$INVENTORY")
+
+OST_DEVICES=$(jq -er '.nodes | map(select(.role == "oss")) |
+    sort_by(.index) | map(.device) | join(" ")' "$INVENTORY")
+
+CLIENT_IP=$(jq -er '.nodes | map(select(.role == "client")) |
+    sort_by(.index) | .[0].ssh_ip' "$INVENTORY")
+
+CLIENT_HOSTS=$(jq -er '.nodes | map(select(.role == "client")) |
+    sort_by(.index) | map(.name) | join(" ")' "$INVENTORY")
+
+HARNESS_CONFIG="$REMOTE_DIR/harness/cluster.sh"
+
+remote "$CLIENT_IP" \
+    "sudo -n env \
+    FSNAME='$FSNAME' \
+    MGSNID='$MGS_NID' \
+    MDS_HOST='$MDS_HOST' \
+    MDS_DEV='$MDS_DEV' \
+    OST_HOSTS='$OST_HOSTS' \
+    LAB_CLIENT_HOSTS='$CLIENT_HOSTS' \
+    OST_DEVICES='$OST_DEVICES' \
+    bash $REMOTE_DIR/configure_harness.sh" </dev/null
+
+remote "$CLIENT_IP" \
+    "sudo -n cat $HARNESS_CONFIG" \
+    </dev/null > "$WORKDIR/cluster.sh"
+
+echo "=== Distributing test harness ==="
+
+while read -r name private_ip ssh_ip; do
+    echo "Deploying harness to $name"
+
+    remote "$ssh_ip" \
+        "sudo -n mkdir -p $REMOTE_DIR/harness" </dev/null
+
+    remote "$ssh_ip" \
+        "sudo -n tee $HARNESS_CONFIG >/dev/null" \
+        < "$WORKDIR/cluster.sh"
+done < "$WORKDIR/nodes"
+
 echo "Cluster bootstrap complete."

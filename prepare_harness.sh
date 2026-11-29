@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CONFIG=${CONFIG:-/opt/lustre-lab/harness/cluster.sh}
-CLIENT_HOSTS=${CLIENT_HOSTS:-"lustre-client1 lustre-client2"}
+CLIENT_HOSTS=${CLIENT_HOSTS:-}
 
 (( EUID == 0 )) || {
     echo "Run as root" >&2
@@ -58,6 +58,17 @@ verify_node() {
         exit 1
     fi
 }
+
+if [[ -z "$CLIENT_HOSTS" ]]; then
+    CLIENT_HOSTS=$(get_config LAB_CLIENT_HOSTS)
+    CLIENT_HOSTS=${CLIENT_HOSTS#\"}
+    CLIENT_HOSTS=${CLIENT_HOSTS%\"}
+fi
+
+if [[ -z "${CLIENT_HOSTS//[[:space:]]/}" ]]; then
+    echo "ERROR: No client hosts configured" >&2
+    exit 1
+fi
 
 # 1. Stop clients while the MGS is available.
 for host in $CLIENT_HOSTS; do

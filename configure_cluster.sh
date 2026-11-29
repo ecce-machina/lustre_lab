@@ -46,6 +46,7 @@ echo "=== Deploying configuration scripts ==="
 SCRIPTS=(
     configure_cluster_hosts.sh
     configure_lustre_role.sh
+    configure_node_exporter.sh
     configure_harness.sh
     deploy_harness.sh
     prepare_harness.sh
@@ -191,5 +192,29 @@ while read -r name private_ip ssh_ip; do
         "sudo -n tee $HARNESS_CONFIG >/dev/null" \
         < "$WORKDIR/cluster.sh"
 done < "$WORKDIR/nodes"
+
+
+ENABLE_NODE_EXPORTER=${ENABLE_NODE_EXPORTER:-true}
+
+case "$ENABLE_NODE_EXPORTER" in
+    true)
+        echo "=== Configuring node exporter ==="
+
+        while read -r name private_ip ssh_ip; do
+            echo "Configuring node exporter on $name"
+
+            remote "$ssh_ip" \
+                "sudo -n bash $REMOTE_DIR/configure_node_exporter.sh" \
+                </dev/null
+        done < "$WORKDIR/nodes"
+        ;;
+    false)
+        echo "Skipping node exporter"
+        ;;
+    *)
+        echo "ERROR: ENABLE_NODE_EXPORTER must be true or false" >&2
+        exit 1
+        ;;
+esac
 
 echo "Cluster bootstrap complete."

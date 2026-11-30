@@ -32,12 +32,7 @@ done
 
 PROM_VERSION="2.53.0"
 
-dnf install -y curl tar firewalld
-
-systemctl enable --now firewalld || true
-firewall-cmd --permanent --add-port=9090/tcp || true
-firewall-cmd --permanent --add-port=3000/tcp || true
-firewall-cmd --reload || true
+dnf install -y curl tar
 
 useradd --no-create-home --shell /sbin/nologin prometheus || true
 
@@ -94,14 +89,16 @@ Type=simple
 ExecStart=/usr/local/bin/prometheus \\
   --config.file=/etc/prometheus/prometheus.yml \\
   --storage.tsdb.path=/var/lib/prometheus \\
-  --web.listen-address=0.0.0.0:9090
+  --web.listen-address=127.0.0.1:9090
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now prometheus
+/usr/local/bin/promtool check config /etc/prometheus/prometheus.yml
+systemctl enable prometheus
+systemctl restart prometheus
 
 cat >/etc/yum.repos.d/grafana.repo <<EOF
 [grafana]
@@ -125,10 +122,40 @@ apiVersion: 1
 datasources:
   - name: Prometheus
     type: prometheus
+    uid: prometheus
     access: proxy
     url: http://localhost:9090
     isDefault: true
 EOF
 
+mkdir -p /etc/systemd/system/grafana-server.service.d
+
+cat >/etc/systemd/system/grafana-server.service.d/listen.conf <<EOF
+[Service]
+Environment=GF_SERVER_HTTP_ADDR=127.0.0.1
+EOF
+
+systemctl daemon-reload
 systemctl enable --now grafana-server
+mkdir -p /var/lib/grafana/dashboards
+mkdir -p /etc/grafana/provisioning/dashboards
+
+install -m 0644 \
+    /opt/lustre-lab/monitoring/dashboards/node-exporter-full.json \
+    /var/lib/grafana/dashboards/node-exporter-full.json
+
+cat >/etc/grafana/provisioning/dashboards/lustre-lab.yml <<EOF
+apiVersion: 1
+
+providers:
+  - name: lustre-lab
+    orgId: 1
+    folder: Lustre Lab
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
+EOF
+
 systemctl restart grafana-server

@@ -252,4 +252,59 @@ case "$ENABLE_SLURM" in
         ;;
 esac
 
+
+ENABLE_MONITORING=${ENABLE_MONITORING:-false}
+
+case "$ENABLE_MONITORING" in
+    true)
+        if [[ "$ENABLE_NODE_EXPORTER" != true ]]; then
+            echo "ERROR: Monitoring requires node exporter" >&2
+            exit 1
+        fi
+
+        echo "=== Configuring monitoring ==="
+
+        MDS_IP=$(jq -er '.nodes[] |
+            select(.role == "mds") |
+            .private_ip' "$INVENTORY")
+
+        OSS_IPS=$(jq -er '[.nodes[] |
+            select(.role == "oss") |
+            .private_ip] | join(",")' "$INVENTORY")
+
+        CLIENT_IPS=$(jq -er '[.nodes[] |
+            select(.role == "client") |
+            .private_ip] | join(",")' "$INVENTORY")
+
+        MONITOR_IP=$(jq -er '.nodes |
+            map(select(.role == "client")) |
+            sort_by(.index) | .[0].ssh_ip' "$INVENTORY")
+
+        remote "$MONITOR_IP" \
+            "sudo -n mkdir -p $REMOTE_DIR/monitoring/dashboards" \
+            </dev/null
+
+        remote "$MONITOR_IP" \
+            "sudo -n tee $REMOTE_DIR/monitoring/dashboards/node-exporter-full.json >/dev/null" \
+            < "$SCRIPT_DIR/monitoring/dashboards/node-exporter-full.json"
+
+        remote "$MONITOR_IP" \
+            "sudo -n bash $REMOTE_DIR/configure_monitoring.sh \
+            --mds-ip '$MDS_IP' \
+            --oss-ips '$OSS_IPS' \
+            --client-ips '$CLIENT_IPS'" </dev/null
+
+        remote "$MONITOR_IP" \
+            'sudo -n systemctl is-active prometheus grafana-server' \
+            </dev/null
+        ;;
+    false)
+        echo "Skipping monitoring provisioning"
+        ;;
+    *)
+        echo "ERROR: ENABLE_MONITORING must be true or false" >&2
+        exit 1
+        ;;
+esac
+
 echo "Cluster bootstrap complete."

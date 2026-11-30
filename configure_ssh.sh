@@ -102,7 +102,15 @@ trap 'rm -f "$candidate"' EXIT
 awk '
     /^# BEGIN LUSTRE LAB$/ { skip=1; next }
     /^# END LUSTRE LAB$/   { skip=0; next }
-    !skip { print }
+    !skip {
+        lines[++n] = $0
+    }
+    END {
+        while (n > 0 && lines[n] ~ /^[[:space:]]*$/)
+            n--
+        for (i = 1; i <= n; i++)
+            print lines[i]
+    }
 ' "$config" > "$candidate"
 
 cat >> "$candidate" <<EOF
@@ -120,6 +128,7 @@ EOF
 sshd -t -f "$candidate"
 
 if ! cmp -s "$candidate" "$config"; then
+    echo "SSH configuration changed; reloading sshd"
     cp -a "$config" "${config}.lustre-lab.bak"
     cat "$candidate" > "$config"
 
@@ -128,6 +137,8 @@ if ! cmp -s "$candidate" "$config"; then
         systemctl reload sshd
         exit 1
     fi
+else
+    echo "SSH configuration unchanged; skipping reload"
 fi
 REMOTE
 

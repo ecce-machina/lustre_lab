@@ -5,6 +5,8 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 INVENTORY=${1:-"$SCRIPT_DIR/.runtime/inventory.json"}
 
 source "$SCRIPT_DIR/lib/ssh.sh"
+source "$SCRIPT_DIR/lib/munge.sh"
+source "$SCRIPT_DIR/lib/slurm.sh"
 
 command -v jq >/dev/null
 
@@ -51,6 +53,7 @@ SCRIPTS=(
     deploy_harness.sh
     prepare_harness.sh
     configure_slurm_client.sh
+    configure_slurm_packages.sh
     configure_monitoring.sh
 )
 
@@ -213,6 +216,38 @@ case "$ENABLE_NODE_EXPORTER" in
         ;;
     *)
         echo "ERROR: ENABLE_NODE_EXPORTER must be true or false" >&2
+        exit 1
+        ;;
+esac
+
+
+ENABLE_SLURM=${ENABLE_SLURM:-false}
+
+case "$ENABLE_SLURM" in
+    true)
+        echo "=== Installing Slurm packages ==="
+
+        while read -r name ssh_ip; do
+            echo "Installing Slurm on $name"
+
+            remote "$ssh_ip" \
+                "sudo -n bash $REMOTE_DIR/configure_slurm_packages.sh" \
+                </dev/null
+        done < "$WORKDIR/clients"
+
+        configure_munge_key
+        configure_munge_services
+
+        generate_slurm_config
+        distribute_slurm_config
+        configure_slurm_services
+        validate_slurm_cluster
+        ;;
+    false)
+        echo "Skipping Slurm provisioning"
+        ;;
+    *)
+        echo "ERROR: ENABLE_SLURM must be true or false" >&2
         exit 1
         ;;
 esac

@@ -19,19 +19,6 @@ VM_VCPUS="${VM_VCPUS:-2}"
 MDT_SIZE="${MDT_SIZE:-20G}"
 OST_SIZE="${OST_SIZE:-50G}"
 
-SSH_USER="${SSH_USER:-packer}"
-SSH_KEY="${SSH_KEY:-}"
-[[ -n "$SSH_KEY" ]] || {
-    echo "SSH_KEY must be set (e.g. SSH_KEY=/home/L3/.ssh/lustre_lab)"
-    exit 1
-}
-
-[[ -f "$SSH_KEY" ]] || {
-    echo "SSH private key not found: $SSH_KEY"
-    exit 1
-}
-
-
 die() {
     echo "ERROR: $*" >&2
     exit 1
@@ -41,28 +28,6 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "missing command: $1"
 }
 
-wait_for_ssh() {
-    local ip="$1"
-
-    echo "Waiting for SSH on ${ip}..."
-
-    for _ in $(seq 1 60); do
-        if ssh \
-            -i "$SSH_KEY" \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=no \
-            -o UserKnownHostsFile=/dev/null \
-            -o ConnectTimeout=2 \
-            "${SSH_USER}@${ip}" true 2>/dev/null; then
-            return 0
-        fi
-
-        sleep 2
-    done
-
-    die "SSH did not become available on ${ip}"
-}
 
 create_overlay() {
     local name="$1"
@@ -89,7 +54,7 @@ create_raw_disk() {
 require_cmd virsh
 require_cmd virt-install
 require_cmd qemu-img
-require_cmd ssh
+require_cmd jq
 
 [[ $EUID -eq 0 ]] || die "run as root"
 [[ -f "$BASE_IMAGE" ]] || die "base image not found: $BASE_IMAGE"
@@ -152,19 +117,6 @@ if ! virsh dominfo lustre-mds >/dev/null 2>&1; then
         --noautoconsole
 fi
 
-wait_for_ssh "$MDS_IP"
-
-ssh \
-    -i "$SSH_KEY" \
-    -o IdentitiesOnly=yes \
-    -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null \
-    "${SSH_USER}@${MDS_IP}" \
-    "sudo /opt/lustre-lab/configure_lustre_role.sh \
-        --role mds \
-        --fsname lustrefs \
-        --mdt-dev /dev/vdb \
-        --format true"
 
 #
 # OSS nodes
@@ -197,21 +149,6 @@ for i in $(seq 0 $((OSS_COUNT - 1))); do
             --noautoconsole
     fi
 
-    wait_for_ssh "$ip"
-
-    ssh \
-        -i "$SSH_KEY" \
-        -o IdentitiesOnly=yes \
-        -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null \
-        "${SSH_USER}@${ip}" \
-        "sudo /opt/lustre-lab/configure_lustre_role.sh \
-            --role oss \
-            --fsname lustrefs \
-            --mgs-nid ${MDS_IP}@tcp \
-            --ost-dev /dev/vdb \
-            --index-base ${i} \
-            --format true"
 done
 
 #
@@ -243,60 +180,51 @@ for i in $(seq 0 $((CLIENT_COUNT - 1))); do
             --noautoconsole
     fi
 
-    wait_for_ssh "$ip"
-
-    ssh \
-        -i "$SSH_KEY" \
-        -o IdentitiesOnly=yes \
-        -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null \
-        "${SSH_USER}@${ip}" \
-        "sudo /opt/lustre-lab/configure_lustre_role.sh \
-            --role client \
-            --fsname lustrefs \
-            --mgs-nid ${MDS_IP}@tcp \
-            --mountpoint /mnt/lustre"
 done
 
-# Configure Slurm across Lustre clients.
-MUNGE_KEY="$(openssl rand -base64 32)"
-CLIENT_RANGE="$(seq -s, -f 'lustre-client%.0f' 1 "$CLIENT_COUNT")"
-CONTROLLER_HOST="lustre-client1"
 
-for i in $(seq 0 $((CLIENT_COUNT - 1))); do
-    num=$((i + 1))
-    ip="192.168.150.$((30 + i))"
+# Generate provider-independent inventory.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+INVENTORY=${INVENTORY:-"$SCRIPT_DIR/../.runtime/inventory.json"}
+FSNAME=${FSNAME:-lustrefs}
 
-    if [[ "$num" -eq 1 ]]; then
-        role="controller"
-    else
-        role="compute"
-    fi
+mkdir -p "$(dirname "$INVENTORY")"
 
-    ssh \
-        -i "$SSH_KEY" \
-        -o IdentitiesOnly=yes \
-        -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null \
-        "${SSH_USER}@${ip}" \
-        "sudo /opt/lustre-lab/configure_slurm_client.sh \
-            --role ${role} \
-            --node-name lustre-client${num} \
-            --client-range '${CLIENT_RANGE}' \
-            --cpu-per-client ${VM_VCPUS} \
-            --controller-host ${CONTROLLER_HOST} \
-            --munge-key '${MUNGE_KEY}'"
-done
+emit_node() {
+    local name=$1 role=$2 ip=$3 device=$4 index=$5
 
-echo
-echo "Lustre lab created:"
-echo "  MDS: ${MDS_IP}"
+    jq -n \
+        --arg name "$name" \
+        --arg role "$role" \
+        --arg ip "$ip" \
+        --arg device "$device" \
+        --argjson index "$index" \
+        '{
+            name: $name,
+            role: $role,
+            private_ip: $ip,
+            ssh_ip: $ip,
+            device: (if $device == "" then null else $device end),
+            index: $index
+        }'
+}
 
-for i in $(seq 0 $((OSS_COUNT - 1))); do
-    echo "  OSS$((i + 1)): 192.168.150.$((20 + i))"
-done
+{
+    emit_node lustre-mds mds "$MDS_IP" /dev/vdb 0
 
-for i in $(seq 0 $((CLIENT_COUNT - 1))); do
-    echo "  Client$((i + 1)): 192.168.150.$((30 + i))"
-done
+    for ((i=0; i<OSS_COUNT; i++)); do
+        emit_node "lustre-oss$((i+1))" oss \
+            "192.168.150.$((20+i))" /dev/vdb "$i"
+    done
 
+    for ((i=0; i<CLIENT_COUNT; i++)); do
+        emit_node "lustre-client$((i+1))" client \
+            "192.168.150.$((30+i))" "" "$i"
+    done
+} | jq -s --arg fsname "$FSNAME" \
+    '{fsname: $fsname, nodes: .}' > "$INVENTORY.new"
+
+mv "$INVENTORY.new" "$INVENTORY"
+
+echo "QEMU infrastructure created."
+echo "Inventory: $INVENTORY"

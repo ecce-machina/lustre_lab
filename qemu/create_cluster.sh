@@ -11,6 +11,7 @@ NETWORK_NAME="${NETWORK_NAME:-lustre-net}"
 NETWORK_PREFIX="${NETWORK_PREFIX:-192.168.150}"
 NETWORK_BRIDGE="${NETWORK_BRIDGE:-virbr-lustre}"
 DOMAIN_PREFIX="${DOMAIN_PREFIX:-lustre-}"
+MAC_PREFIX="${MAC_PREFIX:-52:54:00:10:00}"
 NETWORK_GATEWAY="${NETWORK_GATEWAY:-${NETWORK_PREFIX}.1}"
 
 MDS_IP="${MDS_IP:-${NETWORK_PREFIX}.10}"
@@ -109,7 +110,7 @@ create_overlay lustre-mds
 create_raw_disk "${IMAGE_DIR}/mdt0.raw" "$MDT_SIZE"
 
 virsh net-update "$NETWORK_NAME" add ip-dhcp-host \
-    "<host mac='52:54:00:10:00:10' name='lustre-mds' ip='${MDS_IP}'/>" \
+    "<host mac='${MAC_PREFIX}:10' name='lustre-mds' ip='${MDS_IP}'/>" \
     --live --config 2>/dev/null || true
 
 if ! virsh dominfo "${DOMAIN_PREFIX}mds" >/dev/null 2>&1; then
@@ -122,7 +123,7 @@ if ! virsh dominfo "${DOMAIN_PREFIX}mds" >/dev/null 2>&1; then
         --import \
         --disk path="${IMAGE_DIR}/lustre-mds.qcow2",format=qcow2,bus=virtio \
         --disk path="${IMAGE_DIR}/mdt0.raw",format=raw,bus=virtio \
-        --network network="${NETWORK_NAME}",model=virtio,mac=52:54:00:10:00:10 \
+        --network network="${NETWORK_NAME}",model=virtio,mac=${MAC_PREFIX}:10 \
         --graphics none \
         --noautoconsole
 fi
@@ -135,7 +136,7 @@ fi
 for i in $(seq 0 $((OSS_COUNT - 1))); do
     num=$((i + 1))
     ip="${NETWORK_PREFIX}.$((20 + i))"
-    mac=$(printf '52:54:00:10:00:%02x' $((20 + i)))
+    mac=$(printf '%s:%02x' "$MAC_PREFIX" $((20 + i)))
 
     create_overlay "lustre-oss${num}"
     create_raw_disk "${IMAGE_DIR}/ost${i}.raw" "$OST_SIZE"
@@ -168,7 +169,7 @@ done
 for i in $(seq 0 $((CLIENT_COUNT - 1))); do
     num=$((i + 1))
     ip="${NETWORK_PREFIX}.$((30 + i))"
-    mac=$(printf '52:54:00:10:00:%02x' $((30 + i)))
+    mac=$(printf '%s:%02x' "$MAC_PREFIX" $((30 + i)))
 
     create_overlay "lustre-client${num}"
 

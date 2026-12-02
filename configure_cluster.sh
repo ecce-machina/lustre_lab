@@ -8,7 +8,10 @@ source "$SCRIPT_DIR/lib/ssh.sh"
 source "$SCRIPT_DIR/lib/munge.sh"
 source "$SCRIPT_DIR/lib/slurm.sh"
 
-command -v jq >/dev/null
+command -v jq >/dev/null 2>&1 || {
+    echo "ERROR: jq is required but not installed" >&2
+    exit 1
+}
 
 [[ -r "$INVENTORY" ]] || {
     echo "Inventory is not readable: $INVENTORY" >&2

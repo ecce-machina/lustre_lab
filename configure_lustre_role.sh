@@ -100,10 +100,11 @@ ensure_mounted() {
                 actual=$(readlink -f "$actual")
             fi
 
-            if [[ "$actual" != "$expected" ||
-                  "$fstype" != lustre ]]; then
+            if [[ "$actual" != "$expected" ]] ||
+               { [[ "$fstype" != lustre ]] &&
+                 ! [[ -b "$source" && "$fstype" == lustre_tgt ]]; }; then
                 echo "ERROR: Unexpected mount on $target" >&2
-                echo "Expected: $expected (lustre)" >&2
+                echo "Expected: $expected (Lustre filesystem)" >&2
                 echo "Actual:   $actual ($fstype)" >&2
                 return 1
             fi

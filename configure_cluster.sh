@@ -40,6 +40,19 @@ echo "=== Checking node readiness ==="
 while read -r name private_ip ssh_ip; do
     echo "Checking $name ($ssh_ip)"
     wait_for_ssh "$ssh_ip"
+
+    actual_name=$(remote "$ssh_ip" 'hostname -s' </dev/null)
+    actual_ips=$(remote "$ssh_ip" 'hostname -I' </dev/null)
+
+    if [[ "$actual_name" != "$name" ]] ||
+       ! grep -qwF "$private_ip" <<< "$actual_ips"; then
+        echo "ERROR: Node identity mismatch" >&2
+        echo "Expected: $name $private_ip" >&2
+        echo "Actual: $actual_name $actual_ips" >&2
+        exit 1
+    fi
+
+    echo "Verified $name ($private_ip)"
 done < "$WORKDIR/nodes"
 
 # Deploy current configuration scripts.

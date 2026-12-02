@@ -68,15 +68,11 @@ set -euo pipefail
 
 cd /root/.ssh
 
-touch authorized_keys known_hosts
+install -m 600 -o root -g root \
+    lustre_lab_authorized_keys authorized_keys
 
-cat lustre_lab_authorized_keys >> authorized_keys
-cat lustre_lab_known_hosts >> known_hosts
-
-sort -u authorized_keys -o authorized_keys
-sort -u known_hosts -o known_hosts
-
-chmod 600 authorized_keys known_hosts
+install -m 600 -o root -g root \
+    lustre_lab_known_hosts known_hosts
 rm -f lustre_lab_authorized_keys lustre_lab_known_hosts
 
 restorecon -RF /root/.ssh

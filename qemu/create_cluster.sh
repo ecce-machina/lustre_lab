@@ -8,10 +8,12 @@ IMAGE_DIR="${IMAGE_DIR:-/var/lib/libvirt/images/lustre-lab}"
 BASE_IMAGE="${BASE_IMAGE:-${IMAGE_DIR}/base.qcow2}"
 
 NETWORK_NAME="${NETWORK_NAME:-lustre-net}"
-NETWORK_CIDR="${NETWORK_CIDR:-192.168.150.0/24}"
-NETWORK_GATEWAY="${NETWORK_GATEWAY:-192.168.150.1}"
+NETWORK_PREFIX="${NETWORK_PREFIX:-192.168.150}"
+NETWORK_BRIDGE="${NETWORK_BRIDGE:-virbr-lustre}"
+DOMAIN_PREFIX="${DOMAIN_PREFIX:-lustre-}"
+NETWORK_GATEWAY="${NETWORK_GATEWAY:-${NETWORK_PREFIX}.1}"
 
-MDS_IP="${MDS_IP:-192.168.150.10}"
+MDS_IP="${MDS_IP:-${NETWORK_PREFIX}.10}"
 
 VM_MEMORY="${VM_MEMORY:-4096}"
 VM_VCPUS="${VM_VCPUS:-2}"
@@ -59,6 +61,14 @@ require_cmd jq
 [[ $EUID -eq 0 ]] || die "run as root"
 [[ -f "$BASE_IMAGE" ]] || die "base image not found: $BASE_IMAGE"
 
+[[ "$OSS_COUNT" =~ ^[1-9][0-9]*$ ]] &&
+    (( OSS_COUNT <= 10 )) ||
+    die "OSS_COUNT must be between 1 and 10"
+
+[[ "$CLIENT_COUNT" =~ ^[1-9][0-9]*$ ]] &&
+    (( CLIENT_COUNT <= 70 )) ||
+    die "CLIENT_COUNT must be between 1 and 70"
+
 mkdir -p "$IMAGE_DIR"
 
 #
@@ -70,10 +80,10 @@ if ! virsh net-info "$NETWORK_NAME" >/dev/null 2>&1; then
 <network>
   <name>${NETWORK_NAME}</name>
   <forward mode='nat'/>
-  <bridge name='virbr-lustre' stp='on' delay='0'/>
+  <bridge name='${NETWORK_BRIDGE}' stp='on' delay='0'/>
   <ip address='${NETWORK_GATEWAY}' netmask='255.255.255.0'>
     <dhcp>
-      <range start='192.168.150.100' end='192.168.150.200'/>
+      <range start='${NETWORK_PREFIX}.100' end='${NETWORK_PREFIX}.200'/>
     </dhcp>
   </ip>
 </network>
@@ -102,9 +112,9 @@ virsh net-update "$NETWORK_NAME" add ip-dhcp-host \
     "<host mac='52:54:00:10:00:10' name='lustre-mds' ip='${MDS_IP}'/>" \
     --live --config 2>/dev/null || true
 
-if ! virsh dominfo lustre-mds >/dev/null 2>&1; then
+if ! virsh dominfo "${DOMAIN_PREFIX}mds" >/dev/null 2>&1; then
     virt-install \
-        --name lustre-mds \
+        --name "${DOMAIN_PREFIX}mds" \
         --memory "$VM_MEMORY" \
         --vcpus "$VM_VCPUS" \
         --cpu host-model \
@@ -124,7 +134,7 @@ fi
 
 for i in $(seq 0 $((OSS_COUNT - 1))); do
     num=$((i + 1))
-    ip="192.168.150.$((20 + i))"
+    ip="${NETWORK_PREFIX}.$((20 + i))"
     mac=$(printf '52:54:00:10:00:%02x' $((20 + i)))
 
     create_overlay "lustre-oss${num}"
@@ -134,9 +144,9 @@ for i in $(seq 0 $((OSS_COUNT - 1))); do
         "<host mac='${mac}' name='lustre-oss${num}' ip='${ip}'/>" \
         --live --config 2>/dev/null || true
 
-    if ! virsh dominfo "lustre-oss${num}" >/dev/null 2>&1; then
+    if ! virsh dominfo "${DOMAIN_PREFIX}oss${num}" >/dev/null 2>&1; then
         virt-install \
-            --name "lustre-oss${num}" \
+            --name "${DOMAIN_PREFIX}oss${num}" \
             --memory "$VM_MEMORY" \
             --vcpus "$VM_VCPUS" \
             --cpu host-model \
@@ -157,7 +167,7 @@ done
 
 for i in $(seq 0 $((CLIENT_COUNT - 1))); do
     num=$((i + 1))
-    ip="192.168.150.$((30 + i))"
+    ip="${NETWORK_PREFIX}.$((30 + i))"
     mac=$(printf '52:54:00:10:00:%02x' $((30 + i)))
 
     create_overlay "lustre-client${num}"
@@ -166,9 +176,9 @@ for i in $(seq 0 $((CLIENT_COUNT - 1))); do
         "<host mac='${mac}' name='lustre-client${num}' ip='${ip}'/>" \
         --live --config 2>/dev/null || true
 
-    if ! virsh dominfo "lustre-client${num}" >/dev/null 2>&1; then
+    if ! virsh dominfo "${DOMAIN_PREFIX}client${num}" >/dev/null 2>&1; then
         virt-install \
-            --name "lustre-client${num}" \
+            --name "${DOMAIN_PREFIX}client${num}" \
             --memory "$VM_MEMORY" \
             --vcpus "$VM_VCPUS" \
             --cpu host-model \
@@ -214,12 +224,12 @@ emit_node() {
 
     for ((i=0; i<OSS_COUNT; i++)); do
         emit_node "lustre-oss$((i+1))" oss \
-            "192.168.150.$((20+i))" /dev/vdb "$i"
+            "${NETWORK_PREFIX}.$((20+i))" /dev/vdb "$i"
     done
 
     for ((i=0; i<CLIENT_COUNT; i++)); do
         emit_node "lustre-client$((i+1))" client \
-            "192.168.150.$((30+i))" "" "$i"
+            "${NETWORK_PREFIX}.$((30+i))" "" "$i"
     done
 } | jq -s --arg fsname "$FSNAME" \
     '{fsname: $fsname, nodes: .}' > "$INVENTORY.new"

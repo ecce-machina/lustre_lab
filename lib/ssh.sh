@@ -24,15 +24,16 @@ remote() {
 
 wait_for_ssh() {
     local ip=$1
-    local attempt
+    local attempt output
 
     for ((attempt=1; attempt<=60; attempt++)); do
-        if remote "$ip" 'sudo -n true' \
-            </dev/null >/dev/null 2>&1; then
+        if output=$(remote "$ip" 'sudo -n true' \
+            </dev/null 2>&1); then
             return 0
         fi
 
         echo "Waiting for SSH and sudo on $ip ($attempt/60)"
+        printf '%s\\n' "$output" >&2
         sleep 5
     done
 

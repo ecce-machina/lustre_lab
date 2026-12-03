@@ -54,10 +54,61 @@ create_raw_disk() {
     qemu-img create -f raw "$path" "$size"
 }
 
+ensure_domain_network() {
+    local domain="$1"
+    local state interfaces tap bridge flags
+
+    state=$(virsh domstate "$domain")
+
+    case "$state" in
+        running)
+            ;;
+        "shut off")
+            virsh start "$domain"
+            ;;
+        *)
+            die "Unexpected domain state: $domain ($state)"
+            ;;
+    esac
+
+    interfaces=$(virsh domiflist "$domain") ||
+        die "Cannot list interfaces for $domain"
+
+    tap=$(awk -v net="$NETWORK_NAME"         '$2 == "network" && $3 == net {print $1}'         <<< "$interfaces")
+
+    [[ -n "$tap" && "$tap" != "-" &&
+       "$tap" != *$'\n'* ]] ||
+        die "Expected exactly one tap for $domain"
+
+    [[ -d "/sys/class/net/$tap" ]] ||
+        die "Missing tap interface: $tap"
+
+    bridge=$(readlink "/sys/class/net/$tap/master") ||
+        die "$tap is not attached to a bridge"
+
+    [[ "${bridge##*/}" == "$NETWORK_BRIDGE" ]] ||
+        die "$tap attached to unexpected bridge: $bridge"
+
+    flags=$(cat "/sys/class/net/$tap/flags")
+
+    if (( (flags & 1) == 0 )); then
+        echo "Bringing up $tap ($domain)"
+        ip link set dev "$tap" up
+    fi
+
+    flags=$(cat "/sys/class/net/$tap/flags")
+
+    (( flags & 1 )) ||
+        die "Interface remains down: $tap"
+
+    echo "Verified $domain: $tap -> $NETWORK_BRIDGE"
+}
+
 require_cmd virsh
 require_cmd virt-install
 require_cmd qemu-img
 require_cmd jq
+require_cmd ip
 
 [[ $EUID -eq 0 ]] || die "run as root"
 [[ -f "$BASE_IMAGE" ]] || die "base image not found: $BASE_IMAGE"
@@ -193,6 +244,18 @@ for i in $(seq 0 $((CLIENT_COUNT - 1))); do
 
 done
 
+
+echo "=== Validating QEMU network interfaces ==="
+
+ensure_domain_network "${DOMAIN_PREFIX}mds"
+
+for ((i=1; i<=OSS_COUNT; i++)); do
+    ensure_domain_network "${DOMAIN_PREFIX}oss${i}"
+done
+
+for ((i=1; i<=CLIENT_COUNT; i++)); do
+    ensure_domain_network "${DOMAIN_PREFIX}client${i}"
+done
 
 # Generate provider-independent inventory.
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

@@ -52,7 +52,7 @@ cd /usr/lib64/lustre/tests
     exit 1
 }
 
-bash /opt/lustre-lab/prepare_harness.sh
+bash /opt/lustre-lab/prepare_harness.sh </dev/null
 
 export CONFIG=/opt/lustre-lab/harness/cluster.sh
 export ONLY

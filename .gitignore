@@ -6,3 +6,10 @@
 *.tfstate
 *.tfstate.*
 *.tfplan
+
+# QEMU and Packer build artifacts
+/packer/qemu/*.qcow2
+/packer/qemu/output/
+/packer/qemu/output.previous/
+/packer/qemu/*.log
+/qemu/*.log

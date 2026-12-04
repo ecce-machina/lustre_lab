@@ -63,6 +63,7 @@ echo "=== Deploying configuration scripts ==="
 
 SCRIPTS=(
     configure_cluster_hosts.sh
+    configure_test_users.sh
     configure_lustre_role.sh
     configure_node_exporter.sh
     configure_harness.sh
@@ -99,6 +100,17 @@ while read -r name private_ip ssh_ip; do
     remote "$ssh_ip" \
         "sudo -n bash $REMOTE_DIR/configure_cluster_hosts.sh \
          $REMOTE_DIR/cluster.hosts" </dev/null
+done < "$WORKDIR/nodes"
+
+# Provision Lustre regression test users.
+echo "=== Configuring test users ==="
+
+while read -r name private_ip ssh_ip; do
+    echo "Configuring test users on $name"
+
+    remote "$ssh_ip" \
+        "sudo -n bash $REMOTE_DIR/configure_test_users.sh" \
+        </dev/null
 done < "$WORKDIR/nodes"
 
 # Configure and verify inter-node root SSH.

@@ -13,3 +13,7 @@
 /packer/qemu/output.previous/
 /packer/qemu/*.log
 /qemu/*.log
+
+# Python bytecode
+__pycache__/
+*.pyc

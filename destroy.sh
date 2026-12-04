@@ -41,7 +41,11 @@ case "$PROVIDER" in
         ;;
 
     qemu)
-        die "QEMU destruction backend not yet implemented"
+        MANIFEST="$SCRIPT_DIR/.runtime/qemu-manifest.json"
+
+        sudo bash "$SCRIPT_DIR/qemu/destroy_cluster.sh" "$MANIFEST"
+
+        rm -f -- "$MANIFEST"
         ;;
 esac
 

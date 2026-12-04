@@ -108,6 +108,7 @@ require_cmd virsh
 require_cmd virt-install
 require_cmd qemu-img
 require_cmd jq
+require_cmd python3
 require_cmd ip
 
 [[ $EUID -eq 0 ]] || die "run as root"
@@ -302,3 +303,26 @@ mv "$INVENTORY.new" "$INVENTORY"
 
 echo "QEMU infrastructure created."
 echo "Inventory: $INVENTORY"
+
+# Record provider-specific infrastructure ownership.
+MANIFEST=${MANIFEST:-"$SCRIPT_DIR/../.runtime/qemu-manifest.json"}
+
+mkdir -p "$(dirname "$MANIFEST")"
+
+export IMAGE_DIR BASE_IMAGE NETWORK_NAME DOMAIN_PREFIX
+export OSS_COUNT CLIENT_COUNT
+
+python3 "$SCRIPT_DIR/manifest.py" > "$MANIFEST.new"
+chmod 600 "$MANIFEST.new"
+
+if [[ -e "$MANIFEST" ]]; then
+    if ! cmp -s "$MANIFEST.new" "$MANIFEST"; then
+        rm -f "$MANIFEST.new"
+        die "Infrastructure ownership changed; inspect existing manifest"
+    fi
+    rm -f "$MANIFEST.new"
+else
+    mv "$MANIFEST.new" "$MANIFEST"
+fi
+
+echo "Infrastructure manifest: $MANIFEST"

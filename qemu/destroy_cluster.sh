@@ -1,22 +1,18 @@
-#1/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-for vm in lustre-client1 lustre-oss1 lustre-mds; do
-    virsh destroy "$vm" 2>/dev/null || true
-    virsh undefine "$vm" 2>/dev/null || true
-done
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-echo "No lustre lab VMs should be in the following list"
-virsh list --all
+MANIFEST=${1:-"$SCRIPT_DIR/../.runtime/qemu-manifest.json"}
 
-rm -f \
-    "$IMAGE_DIR"/lustre-mds.qcow2 \
-    "$IMAGE_DIR"/lustre-oss*.qcow2 \
-    "$IMAGE_DIR"/lustre-client*.qcow2 \
-    "$IMAGE_DIR"/mdt*.raw \
-    "$IMAGE_DIR"/ost*.raw
+[[ $EUID -eq 0 ]] || {
+    echo "ERROR: Run as root" >&2
+    exit 1
+}
 
-echo "Lustre lab destroyed."
+[[ -r "$MANIFEST" ]] || {
+    echo "ERROR: Cannot read manifest: $MANIFEST" >&2
+    exit 1
+}
 
-
-
+exec python3 "$SCRIPT_DIR/destroy.py" "$MANIFEST"

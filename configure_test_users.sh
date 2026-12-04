@@ -28,7 +28,7 @@ ensure_user() {
     id "$name"
 }
 
-ensure_user quota_usr 20001
+ensure_user quota_usr 1002 
 ensure_user quota_2usr 20002
 ensure_user sanityusr 20003
 ensure_user sanityusr1 20004

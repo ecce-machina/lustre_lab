@@ -157,9 +157,8 @@ build {
           echo "Selecting kernel for source-built Lustre modules"
 
           LUSTRE_KERNEL="$(
-            find /lib/modules -type f -path '*/extra/lustre/fs/lustre.ko' -printf '%h\n' |
-              sed 's#/extra/lustre/fs##' |
-              xargs -r basename |
+            find /lib/modules -type f -path '*/extra/lustre/fs/lustre.ko*' -printf '%h\n' |
+			  cut -d/ -f4 |
               sort -V |
               tail -1
           )"
@@ -220,6 +219,11 @@ build {
         modprobe lustre
         modprobe ldiskfs
         modprobe osd_ldiskfs
+
+        if [[ "${var.build_method}" == "source" ]]; then
+          modprobe zfs
+          modprobe osd_zfs
+        fi
 
         find "/lib/modules/$(uname -r)" \
           \( \

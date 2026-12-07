@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 METHOD="source"
 LUSTRE_REF="master"
 
@@ -36,6 +37,9 @@ wget -r -np -nd -A "*.rpm" https://downloads.whamcloud.com/public/e2fsprogs/late
 sudo dnf -y install *.rpm
 
 install_from_source() {
+    echo "Installing OpenZFS build prerequisites"
+    bash "$SCRIPT_DIR/build_zfs.sh"
+
     echo "Installing kernel sources"
 
     ## Install RPMS tools deps
@@ -66,19 +70,21 @@ install_from_source() {
 
     ./autogen.sh
 
-    ./configure --enable-server --enable-ldiskfs   
+    ./configure --enable-server --enable-ldiskfs --with-zfs=yes
     make
     make rpms
 
 	echo "RPM arguments passed to dnf:"
 	printf '%s\n' \
 	  ./kmod-lustre-[0-9]*.x86_64.rpm \
+	  ./kmod-lustre-osd-zfs-[0-9]*.x86_64.rpm \
 	  ./kmod-lustre-osd-ldiskfs-[0-9]*.x86_64.rpm \
 	  ./kmod-lustre-tests-[0-9]*.x86_64.rpm \
 	  ./lustre-[0-9]*.x86_64.rpm \
       ./lustre-devel-[0-9]*.x86_64.rpm \
 	  ./lustre-tests-[0-9]*.x86_64.rpm \
 	  ./lustre-osd-ldiskfs-mount-[0-9]*.x86_64.rpm \
+      ./lustre-osd-zfs-mount-[0-9]*.x86_64.rpm \
 	  ./lustre-iokit-[0-9]*.x86_64.rpm
 
 	echo "Generated Lustre RPMs:"
@@ -89,11 +95,13 @@ install_from_source() {
 	dnf -y install \
 	  ./kmod-lustre-[0-9]*.x86_64.rpm \
 	  ./kmod-lustre-osd-ldiskfs-[0-9]*.x86_64.rpm \
+      ./kmod-lustre-osd-zfs-[0-9]*.x86_64.rpm \
 	  ./kmod-lustre-tests-[0-9]*.x86_64.rpm \
 	  ./lustre-[0-9]*.x86_64.rpm \
       ./lustre-devel-[0-9]*.x86_64.rpm \
 	  ./lustre-tests-[0-9]*.x86_64.rpm \
 	  ./lustre-osd-ldiskfs-mount-[0-9]*.x86_64.rpm \
+      ./lustre-osd-zfs-mount-[0-9]*.x86_64.rpm \
 	  ./lustre-iokit-[0-9]*.x86_64.rpm
 }
 

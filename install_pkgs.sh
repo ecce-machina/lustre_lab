@@ -57,6 +57,7 @@ dnf install -y \
     "kernel-core-$KERNEL_VERSION" \
     "kernel-modules-$KERNEL_VERSION" \
     "kernel-devel-$KERNEL_VERSION" \
+    "kernel-devel-matched-$KERNEL_VERSION" \
     "kernel-debuginfo-$KERNEL_VERSION" \
     "kernel-debuginfo-common-x86_64-$KERNEL_VERSION" \
     grubby

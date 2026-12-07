@@ -38,6 +38,7 @@ sudo dnf -y install *.rpm
 
 install_from_source() {
     echo "Installing OpenZFS build prerequisites"
+    export ZFS_VERSION="${ZFS_VERSION:-2.3.9}"
     bash "$SCRIPT_DIR/build_zfs.sh"
 
     echo "Installing kernel sources"
@@ -70,7 +71,12 @@ install_from_source() {
 
     ./autogen.sh
 
-    ./configure --enable-server --enable-ldiskfs --with-zfs=yes
+    ZFS_DKMS="/var/lib/dkms/zfs/$ZFS_VERSION"
+    ZFS_OBJ="$ZFS_DKMS/$(uname -r)/$(uname -m)"
+
+    ./configure --enable-server --enable-ldiskfs \
+        --with-zfs="$ZFS_DKMS/source" \
+        --with-zfs-obj="$ZFS_OBJ"
     make
     make rpms
 

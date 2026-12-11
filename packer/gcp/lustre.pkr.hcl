@@ -56,6 +56,11 @@ variable "build_method" {
   default = "rpm"
 }
 
+variable "kernel_version" {
+  type    = string
+  default = ""
+}
+
 locals {
   timestamp       = regex_replace(timestamp(), "[- TZ:]", "")
   lustre_ref_safe = regex_replace(lower(var.lustre_ref), "[^a-z0-9-]", "-")
@@ -77,7 +82,7 @@ source "googlecompute" "lustre" {
   image_family      = var.image_family
 
   metadata = {
-    enable-oslogin = "FALSE"
+    enable-oslogin     = "FALSE"
     serial-port-enable = "TRUE"
   }
   disk_size = var.disk_size
@@ -109,6 +114,7 @@ build {
     environment_vars = [
       "REPO_URL=${var.repo_url}",
       "REPO_REF=${var.repo_ref}",
+      "KERNEL_VERSION=${var.kernel_version}",
     ]
 
     inline = [

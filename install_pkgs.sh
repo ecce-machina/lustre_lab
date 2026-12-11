@@ -33,6 +33,44 @@ dnf install -y \
 dnf config-manager --set-enabled devel-debuginfo
 
 KERNEL_VERSION="${KERNEL_VERSION:-}"
+# Enable archived kernel packages when pinning an EL9.8 kernel.
+if [[ "$KERNEL_VERSION" == *.el9_8.* ]]; then
+    VAULT="https://dl.rockylinux.org/vault/rocky/9.8"
+
+    cat > /etc/yum.repos.d/rocky-9.8-vault.repo <<EOF
+[rocky-98-baseos]
+name=Rocky 9.8 Vault BaseOS
+baseurl=$VAULT/BaseOS/x86_64/os/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9
+includepkgs=kernel*
+
+[rocky-98-appstream]
+name=Rocky 9.8 Vault AppStream
+baseurl=$VAULT/AppStream/x86_64/os/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9
+includepkgs=kernel*
+
+[rocky-98-debuginfo]
+name=Rocky 9.8 Vault Debuginfo
+baseurl=$VAULT/BaseOS/x86_64/debug/tree/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9
+includepkgs=kernel*
+
+[rocky-98-source]
+name=Rocky 9.8 Vault Sources
+baseurl=$VAULT/BaseOS/source/tree/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9
+includepkgs=kernel*
+EOF
+fi
 
 if [[ -z "$KERNEL_VERSION" ]]; then
     # Find the newest version common to kernel-devel and kernel-debuginfo.

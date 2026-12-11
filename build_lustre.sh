@@ -71,12 +71,13 @@ install_from_source() {
 
     ./autogen.sh
 
-    ZFS_DKMS="/var/lib/dkms/zfs/$ZFS_VERSION"
-    ZFS_OBJ="$ZFS_DKMS/$(uname -r)/$(uname -m)"
+    ZFS_SRC="/usr/src/zfs-${ZFS_VERSION}"
+    ZFS_OBJ="$ZFS_SRC/$(uname -r)"
 
     ./configure --enable-server --enable-ldiskfs \
-        --with-zfs="$ZFS_DKMS/source" \
+        --with-zfs="$ZFS_SRC" \
         --with-zfs-obj="$ZFS_OBJ"
+
     make
     make rpms
 

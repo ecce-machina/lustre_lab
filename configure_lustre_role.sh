@@ -8,6 +8,7 @@ MDT_DEV=""
 OST_DEVS=()
 INDEX_BASE=0
 MOUNTPOINT="/mnt/lustre"
+BACKEND="ldiskfs"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -18,11 +19,18 @@ while [[ $# -gt 0 ]]; do
     --ost-dev) OST_DEVS+=("$2"); shift 2 ;;
     --index-base) INDEX_BASE="$2"; shift 2 ;;
     --mountpoint) MOUNTPOINT="$2"; shift 2 ;;
+	--backend) BACKEND="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
 
-
+case "$BACKEND" in
+  ldiskfs|zfs) ;;
+  *)
+    echo "ERROR: Unsupported backend: $BACKEND" >&2
+    exit 1
+    ;;
+esac
 
 validate_existing_target() {
     local info=$1
@@ -78,6 +86,47 @@ validate_blank_device() {
     fi
 }
 
+ensure_zfs_pool() {
+    local dev=$1
+    local pool=$2
+    local expected actual parent
+
+    if [[ ! -b "$dev" ]]; then
+        echo "ERROR: $dev is not a block device" >&2
+        return 1
+    fi
+
+    expected=$(readlink -f "$dev") || return 1
+
+    if zpool list -H -o name "$pool" >/dev/null 2>&1; then
+        actual=$(zpool status -LP "$pool" |
+            awk '$1 ~ /^\/dev\// {print $1}') || return 1
+
+        if [[ -b "$actual" && "$actual" != "$expected" ]]; then
+            parent=$(lsblk -ndo PKNAME "$actual") || return 1
+
+            if [[ -n "$parent" ]]; then
+                actual="/dev/$parent"
+            fi
+        fi
+
+        if [[ "$actual" != "$expected" ]]; then
+            echo "ERROR: Unexpected device for pool $pool" >&2
+            echo "Expected: $expected" >&2
+            echo "Actual: $actual" >&2
+            return 1
+        fi
+
+        echo "Validated existing ZFS pool $pool" >&2
+        return 0
+    fi
+
+    validate_blank_device "$dev" || return 1
+
+    echo "Creating ZFS pool $pool on $dev" >&2
+    zpool create -O mountpoint=none "$pool" "$dev"
+}
+
 ensure_mounted() {
     local source=$1
     local target=$2
@@ -128,12 +177,63 @@ ensure_mounted() {
     return 1
 }
 
+ensure_zfs_target() {
+    local dev=$1
+    local pool=$2
+    local dataset=$3
+    local type=$4
+    local index=$5
+    local source="$pool/$dataset"
+    local info
+    local args=()
+
+    ensure_zfs_pool "$dev" "$pool" || return 1
+
+    if zfs list -H -o name "$source" >/dev/null 2>&1; then
+        if ! info=$(tunefs.lustre --dryrun "$source" 2>&1); then
+            echo "ERROR: Cannot validate existing target $source" >&2
+            echo "$info" >&2
+            return 1
+        fi
+
+        validate_existing_target "$info" "$type" "$index" || return 1
+        echo "Preserving existing target $source"
+        return 0
+    fi
+
+    case "$type" in
+        MDT)
+            args=(--mgs --mdt)
+            ;;
+        OST)
+            args=(--ost --mgsnode="$MGS_NID")
+            ;;
+        *)
+            echo "ERROR: Invalid target type $type" >&2
+            return 1
+            ;;
+    esac
+
+    mkfs.lustre \
+        --backfstype=zfs \
+        --fsname="$FSNAME" \
+        --index="$index" \
+        "${args[@]}" \
+        "$source"
+}
+
 modprobe lnet
 modprobe lustre
 
 case "$ROLE" in
   mds)
     [[ -n "$MDT_DEV" ]] || { echo "Missing --mdt-dev"; exit 1; }
+
+    if [[ "$BACKEND" == zfs ]]; then
+        ensure_zfs_target "$MDT_DEV" mdtpool mdt0 MDT 0
+        ensure_mounted mdtpool/mdt0 /mnt/mdt0
+        exit 0
+    fi
 
     if info=$(tunefs.lustre --dryrun "$MDT_DEV" 2>&1); then
       validate_existing_target "$info" MDT 0
@@ -158,6 +258,17 @@ case "$ROLE" in
     i=0
     for dev in "${OST_DEVS[@]}"; do
       index=$((INDEX_BASE + i))
+
+      if [[ "$BACKEND" == zfs ]]; then
+          pool="ostpool${index}"
+          dataset="ost${index}"
+
+          ensure_zfs_target "$dev" "$pool" "$dataset" OST "$index"
+          ensure_mounted "$pool/$dataset" "/mnt/ost${index}"
+
+          i=$((i + 1))
+          continue
+      fi
 
       if info=$(tunefs.lustre --dryrun "$dev" 2>&1); then
         validate_existing_target "$info" OST "$index"

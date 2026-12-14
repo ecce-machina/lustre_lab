@@ -3,6 +3,15 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 INVENTORY=${1:-"$SCRIPT_DIR/.runtime/inventory.json"}
+BACKEND=${BACKEND:-ldiskfs}
+
+case "$BACKEND" in
+    ldiskfs|zfs) ;;
+    *)
+        echo "ERROR: Unsupported backend: $BACKEND" >&2
+        exit 1
+        ;;
+esac
 
 source "$SCRIPT_DIR/lib/ssh.sh"
 source "$SCRIPT_DIR/lib/munge.sh"
@@ -123,6 +132,7 @@ while read -r name ssh_ip device; do
     remote "$ssh_ip" \
         "sudo -n bash $REMOTE_DIR/configure_lustre_role.sh \
         --role mds \
+		--backend $BACKEND \
         --fsname $FSNAME \
         --mdt-dev $device" </dev/null
 done < "$WORKDIR/mds"
@@ -139,6 +149,7 @@ while read -r name ssh_ip device index; do
     remote "$ssh_ip" \
         "sudo -n bash $REMOTE_DIR/configure_lustre_role.sh \
         --role oss \
+		--backend $BACKEND \
         --fsname $FSNAME \
         --mgs-nid $MGS_NID \
         --ost-dev $device \
@@ -187,6 +198,7 @@ HARNESS_CONFIG="$REMOTE_DIR/harness/cluster.sh"
 remote "$CLIENT_IP" \
     "sudo -n env \
     FSNAME='$FSNAME' \
+    BACKEND='$BACKEND' \
     MGSNID='$MGS_NID' \
     MDS_HOST='$MDS_HOST' \
     MDS_DEV='$MDS_DEV' \

@@ -8,11 +8,16 @@ SSH_KEY=${SSH_KEY:?Set SSH_KEY}
     exit 1
 }
 
+LAB_KNOWN_HOSTS="$HOME/.ssh/lustre_lab_known_hosts"
+touch "$LAB_KNOWN_HOSTS"
+chmod 600 "$LAB_KNOWN_HOSTS"
+
 SSH_OPTS=(
     -i "$SSH_KEY"
     -o IdentitiesOnly=yes
     -o BatchMode=yes
     -o StrictHostKeyChecking=accept-new
+    -o UserKnownHostsFile="$LAB_KNOWN_HOSTS"
     -o ConnectTimeout=5
 )
 
@@ -30,6 +35,13 @@ wait_for_ssh() {
         if output=$(remote "$ip" 'sudo -n true' \
             </dev/null 2>&1); then
             return 0
+        fi
+
+
+        if [[ "$output" == *"REMOTE HOST IDENTIFICATION HAS CHANGED"* ]]; then
+            printf '%s\n' "$output" >&2
+            echo "ERROR: Host key mismatch for $ip" >&2
+            return 1
         fi
 
         echo "Waiting for SSH and sudo on $ip ($attempt/60)"

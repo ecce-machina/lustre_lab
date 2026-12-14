@@ -2,6 +2,7 @@
 set -euo pipefail
 
 FSNAME=${FSNAME:-lustrefs}
+BACKEND=${BACKEND:-ldiskfs}
 MGSNID=${MGSNID:-10.10.0.10@tcp}
 MDS_HOST=${MDS_HOST:-lustre-mds}
 MDS_DEV=${MDS_DEV:?Set MDS_DEV}
@@ -22,11 +23,29 @@ if (( OSTCOUNT == 0 || OSTCOUNT != ${#ost_devices[@]} )); then
     exit 1
 fi
 
+case "$BACKEND" in
+    ldiskfs)
+        ;;
+    zfs)
+        MDS_DEV="mdtpool/mdt0"
+
+        for ((i=0; i<OSTCOUNT; i++)); do
+            ost_devices[i]="ostpool${i}/ost${i}"
+        done
+        ;;
+    *)
+        echo "ERROR: Unsupported backend: $BACKEND" >&2
+        exit 1
+        ;;
+esac
+
 mkdir -p "$(dirname "$OUTPUT")"
 
 cat > "$OUTPUT" <<CONFIG
 # Generated Lustre test configuration
 FSNAME=$FSNAME
+MDSFSTYPE=$BACKEND
+OSTFSTYPE=$BACKEND
 MDSCOUNT=1
 OSTCOUNT=$OSTCOUNT
 LAB_CLIENT_HOSTS="$LAB_CLIENT_HOSTS"

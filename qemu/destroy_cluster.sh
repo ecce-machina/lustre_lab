@@ -15,4 +15,9 @@ MANIFEST=${1:-"$SCRIPT_DIR/../.runtime/qemu-manifest.json"}
     exit 1
 }
 
-exec python3 "$SCRIPT_DIR/destroy.py" "$MANIFEST"
+python3 "$SCRIPT_DIR/destroy.py" "$MANIFEST"
+
+ARCHIVE="${MANIFEST}.destroyed-$(date +%Y%m%d-%H%M%S)"
+mv -- "$MANIFEST" "$ARCHIVE"
+
+echo "Manifest archived: $ARCHIVE"

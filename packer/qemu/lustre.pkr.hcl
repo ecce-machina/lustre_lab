@@ -12,6 +12,11 @@ variable "build_method" {
   default = "source"
 }
 
+variable "kernel_version" {
+  type    = string
+  default = ""
+}
+
 variable "lustre_ref" {
   type    = string
   default = "2.17.59"
@@ -49,13 +54,13 @@ source "qemu" "lustre" {
   memory = 4096
   cpus   = 4
 
-  headless     = true
-  accelerator  = "kvm"
+  headless    = true
+  accelerator = "kvm"
 
   qemuargs = [
     ["-cpu", "host"]
   ]
-  qemu_binary  = var.qemu_binary
+  qemu_binary = var.qemu_binary
 
   ssh_username = "packer"
   ssh_password = "packer"
@@ -85,6 +90,7 @@ build {
     environment_vars = [
       "REPO_URL=${var.repo_url}",
       "REPO_REF=${var.repo_ref}",
+      "KERNEL_VERSION=${var.kernel_version}",
     ]
 
     inline = [
@@ -94,9 +100,9 @@ build {
       "git clone --branch \"$REPO_REF\" --depth 1 \"$REPO_URL\" /opt/lustre-lab",
       "cd /opt/lustre-lab",
       "bash install_pkgs.sh",
-     # "bash workloads/install.sh",
-     # "sudo dnf install -y epel-release",
-     # "sudo dnf install -y munge munge-libs slurm slurm-slurmd slurm-slurmctld fio",
+      # "bash workloads/install.sh",
+      # "sudo dnf install -y epel-release",
+      # "sudo dnf install -y munge munge-libs slurm slurm-slurmd slurm-slurmctld fio",
     ]
   }
 
@@ -205,7 +211,7 @@ build {
       EOT
     ]
   }
-  
+
 
   provisioner "file" {
     source      = var.ssh_public_key_file
@@ -222,13 +228,13 @@ build {
       "test -s /home/packer/.ssh/authorized_keys",
       "grep -q '^ssh-' /home/packer/.ssh/authorized_keys",
       "touch /opt/lustre-lab/.ssh_key_installed",
-     
-      "printf '%s\n' '[Unit]' 'Description=Load Lustre kernel modules' 'After=network-online.target' 'Wants=network-online.target' '' '[Service]' 'Type=oneshot' 'ExecStart=/usr/sbin/modprobe lustre' 'ExecStart=/usr/sbin/modprobe ldiskfs' 'ExecStart=/usr/sbin/modprobe osd_ldiskfs' 'RemainAfterExit=yes' '' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/lustre-modules.service", 
+
+      "printf '%s\n' '[Unit]' 'Description=Load Lustre kernel modules' 'After=network-online.target' 'Wants=network-online.target' '' '[Service]' 'Type=oneshot' 'ExecStart=/usr/sbin/modprobe lustre' 'ExecStart=/usr/sbin/modprobe ldiskfs' 'ExecStart=/usr/sbin/modprobe osd_ldiskfs' 'RemainAfterExit=yes' '' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/lustre-modules.service",
       "systemctl daemon-reload",
       "systemctl enable lustre-modules.service",
       "sync",
     ]
   }
-}   
- 
+}
+
 

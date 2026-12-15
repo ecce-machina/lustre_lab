@@ -45,7 +45,7 @@ wait_for_ssh() {
         fi
 
         echo "Waiting for SSH and sudo on $ip ($attempt/60)"
-        printf '%s\\n' "$output" >&2
+        printf '%s\n' "$output" >&2
         sleep 5
     done
 

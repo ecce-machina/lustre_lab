@@ -24,14 +24,7 @@ if (( OSTCOUNT == 0 || OSTCOUNT != ${#ost_devices[@]} )); then
 fi
 
 case "$BACKEND" in
-    ldiskfs)
-        ;;
-    zfs)
-        MDS_DEV="mdtpool/mdt0"
-
-        for ((i=0; i<OSTCOUNT; i++)); do
-            ost_devices[i]="ostpool${i}/ost${i}"
-        done
+    ldiskfs|zfs)
         ;;
     *)
         echo "ERROR: Unsupported backend: $BACKEND" >&2
@@ -56,9 +49,19 @@ MDSDEV1=$MDS_DEV
 mds1_MOUNT=/mnt/mdt0
 CONFIG
 
+if [[ "$BACKEND" == "zfs" ]]; then
+    printf 'MDSZFSDEV1=mdtpool/mdt0\n' >> "$OUTPUT"
+fi
+
 for ((i=0; i<OSTCOUNT; i++)); do
     printf 'ost%d_HOST=%q\n' "$((i+1))" "${ost_hosts[i]}" >> "$OUTPUT"
     printf 'OSTDEV%d=%q\n' "$((i+1))" "${ost_devices[i]}" >> "$OUTPUT"
+
+    if [[ "$BACKEND" == "zfs" ]]; then
+        printf 'OSTZFSDEV%d=ostpool%d/ost%d\n' \
+            "$((i+1))" "$i" "$i" >> "$OUTPUT"
+    fi
+
     printf 'ost%d_MOUNT=/mnt/ost%d\n' "$((i+1))" "$i" >> "$OUTPUT"
 done
 

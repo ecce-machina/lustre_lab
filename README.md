@@ -3,13 +3,23 @@
 A reproducible Lustre test environment for filesystem development,
 regression testing, troubleshooting, and failure reproduction.
 
-## Supported backends
+## Supported infrastructure providers
 
-| Backend | Infrastructure | Common provisioning |
+| Provider | Infrastructure | Common provisioning |
 | --- | --- | --- |
 | QEMU/KVM | libvirt | Supported and tested |
 | Google Cloud (GCP) | Terraform | Supported and tested |
-| Amazon Web Services (AWS) | Terraform | Legacy backend |
+| Amazon Web Services (AWS) | Terraform | Legacy provider |
+
+## Supported filesystem backends
+
+| Backend | Description |
+| --- | --- |
+| ldiskfs | Default Lustre storage backend |
+| ZFS | Alternative storage backend using OpenZFS |
+
+Filesystem backend selection is independent of the
+infrastructure provider.
 
 ## Quick start
 
@@ -31,6 +41,33 @@ the infrastructure.
 ./run_test.sh gcp sanity 1
 ./destroy.sh gcp
 ```
+
+
+### Filesystem backend selection
+
+The default filesystem backend is ldiskfs.
+
+To deploy a ZFS-backed Lustre cluster:
+
+```bash
+BACKEND=zfs ./deploy.sh qemu
+BACKEND=zfs ./deploy.sh gcp
+```
+
+To explicitly select ldiskfs:
+
+```bash
+BACKEND=ldiskfs ./deploy.sh qemu
+BACKEND=ldiskfs ./deploy.sh gcp
+```
+
+Backend selection applies to both MDT and OST targets.
+The upstream test harness configuration is generated
+accordingly.
+
+ZFS requires a compatible source-built image and fresh
+target devices or existing compatible ZFS targets.
+
 
 Other test suites can be executed using the same interface:
 
@@ -66,6 +103,30 @@ configuration and test execution are provider-independent.
                   run_test.sh
 ```
 
+### Image build layer
+
+Packer builds reusable VM images for QEMU and GCP using
+common package installation and Lustre build scripts.
+
+Source-built images include support for both ldiskfs and ZFS.
+The ZFS build produces native kernel module RPMs to satisfy
+Lustre's kernel symbol dependencies.
+
+Both Packer templates support explicit kernel version
+selection through the `kernel_version` variable.
+
+A validated image build combination is:
+
+| Component | Version |
+| --- | --- |
+| Lustre | v2_17_59 |
+| OpenZFS | 2.3.9 |
+| Kernel | 5.14.0-687.61.1.el9_8.x86_64 |
+
+The filesystem backend is selected at deployment time,
+rather than at image build time.
+
+
 ### Infrastructure layer
 
 Each backend is responsible for:
@@ -97,6 +158,46 @@ configures:
 
 The common provisioning layer does not depend on Terraform
 or libvirt.
+
+### Deployment orchestration
+
+`deploy.sh` is the top-level deployment entry point. It:
+
+1. Loads the provider-specific environment settings.
+2. Creates or updates the infrastructure.
+3. Generates the provider-independent cluster inventory.
+4. Invokes `configure_cluster.sh` with that inventory.
+
+### Configuring existing infrastructure
+
+The common provisioning layer can also be invoked independently
+of infrastructure creation.
+
+For example, to configure an existing QEMU cluster with ZFS:
+
+```bash
+(
+    set -a
+    source .runtime/qemu.env
+    set +a
+
+    export BACKEND=zfs
+
+    bash configure_cluster.sh .runtime/qemu-inventory.json
+)
+```
+
+The same procedure applies to GCP using the corresponding
+environment and inventory files.
+
+This is useful when developing or debugging provisioning
+scripts without recreating virtual machines.
+
+Before invoking the configuration script directly, verify
+that the inventory describes the current infrastructure,
+all nodes are reachable, and the target devices are suitable
+for the selected filesystem backend.
+
 
 ## Configuration
 
@@ -231,6 +332,17 @@ Current QEMU limitations:
 - The wrapper manages one selected QEMU deployment at a time.
 
 The Packer base image is preserved.
+
+When switching between ldiskfs and ZFS, fresh target devices
+are required. Existing targets are not automatically converted
+or overwritten.
+
+For QEMU, archive or remove the preserved cluster disks after
+destroying the domains and before deploying with a different
+filesystem backend.
+
+Do not replace a QEMU base image while existing QCOW2 overlays
+depend on it.
 
 ## Backend documentation
 
